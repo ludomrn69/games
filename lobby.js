@@ -269,6 +269,15 @@
     window.ROOM = config || {};
     function begin() {
       window.myPid = getPid();
+      // Auth anonyme lente (> repli 2,5 s) : dès que l'uid arrive, on l'adopte
+      // comme identité tant qu'on n'est pas entré dans un salon. Les règles
+      // Firebase lient l'écriture d'un salon à l'uid (players/<uid>) : garder
+      // le pid localStorage de repli rendrait toute écriture en ligne refusée.
+      if (window.GAMES_USE_AUTH && window.whenGamesAuth) {
+        window.whenGamesAuth(function (uid) {
+          if (uid && window.myPid !== uid && !window._roomEntered) window.myPid = uid;
+        });
+      }
       if (document.readyState === 'loading') {
         document.addEventListener('DOMContentLoaded', init, { once: true });
       } else { init(); }
@@ -438,6 +447,7 @@
   // en salle d'attente, on devient un joueur normal (masterOnState).
   function startSpectate(code, fromUrl) {
     setRoom(code);
+    window._roomEntered = true;
     window.isSpectator = true;
     if (!fromUrl) { try { history.replaceState(null, '', location.pathname + '?room=' + code); } catch (e) {} }
     showSpectatorBadge();
@@ -537,6 +547,7 @@
   function enterRoom() {
     var c = cfg();
     var id = getIdentity();
+    window._roomEntered = true;
     if (c.beforeJoin) try { c.beforeJoin(); } catch (e) {}
     window.roomRef.transaction(function (cur) {
       if (!cur) cur = { game: c.gameKey, status: 'waiting', host: window.myPid, createdAt: Date.now() };
@@ -1173,6 +1184,11 @@
       on.sort(function (a, b) { return (a.seat || 0) - (b.seat || 0); });
       // pids participant à la manche, dans l'ordre des tours
       cur.order = on.map(function (p) { return p.pid; });
+      // Membres de la manche (map pid → true) : les règles Firebase s'en
+      // servent pour autoriser l'écriture aux seuls joueurs, y compris en
+      // reconnexion si le nœud players/<pid> a disparu entre-temps.
+      cur.members = {};
+      on.forEach(function (p) { cur.members[p.pid] = true; });
       cur.status = 'playing';
       on.forEach(function (p) { cur.players[p.pid].ready = false; });
       // état initial fourni par le jeu
@@ -1199,6 +1215,9 @@
       if (on.length < min) return cur;                       // minimum toujours requis
       on.sort(function (a, b) { return (a.seat || 0) - (b.seat || 0); });
       cur.order = on.map(function (p) { return p.pid; });
+      // Membres de la manche : voir maybeAutoStart (règles Firebase).
+      cur.members = {};
+      on.forEach(function (p) { cur.members[p.pid] = true; });
       cur.status = 'playing';
       on.forEach(function (p) { cur.players[p.pid].ready = false; });
       if (c.onStart) {
@@ -1331,26 +1350,16 @@
   }
   function hidePeek() { var b = document.getElementById('lb-peek'); if (b) b.style.display = 'none'; }
 
-  // ── Nettoyage TTL des vieux salons (best-effort, appelé depuis l'accueil) ──
-  // Supprime les salons abandonnés (créés il y a plus de maxAgeMs). Borné à
-  // quelques suppressions par passage pour rester léger. Nécessite l'index
-  // « createdAt » côté règles Firebase (voir database.rules.json).
-  function sweepOldRooms(maxAgeMs) {
-    maxAgeMs = maxAgeMs || 12 * 60 * 60 * 1000; // 12 h par défaut
-    if (typeof firebase === 'undefined' || !firebase.database) return;
-    try {
-      db().ref(ROOT + '/rooms').orderByChild('createdAt').endAt(Date.now() - maxAgeMs).limitToFirst(20)
-        .once('value', function (snap) {
-          snap.forEach(function (child) {
-            var v = child.val() || {};
-            // partie encore EN COURS (createdAt figé à la création : une soirée
-            // marathon dépasse 12 h) → épargnée jusqu'à 48 h.
-            if (v.status === 'playing' && (v.createdAt || 0) > Date.now() - 48 * 60 * 60 * 1000) return;
-            try { child.ref.remove(); } catch (e) {}
-          });
-        });
-    } catch (e) {}
-  }
+  // ── Nettoyage TTL des vieux salons : RETIRÉ côté client ───────────────────
+  // Lister games/rooms pour balayer les salons abandonnés exigerait une
+  // lecture/écriture au niveau parent dans les règles Firebase, donc la
+  // possibilité pour toute session anonyme d'énumérer et de supprimer les
+  // salons des autres. Les règles ne donnent plus accès qu'à un salon précis
+  // (via son code) et à ses seuls joueurs. Les salons vides sont supprimés au
+  // départ du dernier joueur (leaveRoom, reaper de presence.js) ; les
+  // coquilles abandonnées se nettoient dans la console Firebase.
+  // Fonction conservée en no-op pour ne pas casser d'éventuels appels.
+  function sweepOldRooms() {}
 
   function leaveRoom() {
     var c = cfg();
