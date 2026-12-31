@@ -191,7 +191,7 @@
     // défini ici). Un jeu non rangé tombe automatiquement dans « Autres ».
     var CATS = [
       { title: 'Réflexion & logique', emoji: '🧠', keys: ['puissance4', 'reversi', 'dames', 'morpion', 'mastermind', 'sudoku', 'queens', 'tango', 'zip', 'patches', '2048', 'yams'] },
-      { title: 'Cartes',              emoji: '🃏', keys: ['solitaire', 'balatro', 'blackjack', 'uno', 'skyjo', 'president', 'papayoo', 'trio', 'sixnimmt', 'millebornes', 'lapaye', 'nothanks'] },
+      { title: 'Cartes',              emoji: '🃏', keys: ['solitaire', 'balatro', 'blackjack', 'poker', 'uno', 'skyjo', 'president', 'papayoo', 'trio', 'sixnimmt', 'millebornes', 'lapaye', 'nothanks'] },
       { title: 'Déduction & bluff',   emoji: '🕵️', keys: ['undercover', 'loupgarou', 'codenames', 'cluedo', 'juste-prix', 'bataille-navale', 'diamants', 'perudo'] },
       { title: 'Mots & dessin',       emoji: '✏️', keys: ['petit-bac', 'sutom', 'crack-list', 'pictionary', 'telephone-dessine'] },
       { title: 'Observation & ambiance', emoji: '⚡', keys: ['dobble-emoji', 'lynx', 'timesup', 'themind'] },
@@ -347,24 +347,12 @@
       });
     }
 
-    // Nettoyage best-effort des vieux salons abandonnés (> 12 h). Borné à 20
-    // suppressions par visite. Nécessite l'index « createdAt » côté règles et une
-    // session authentifiée (le remove() est refusé sans auth sous règles strictes).
-    whenReady(function sweepOldRooms() {
-      try {
-        var maxAge = 12 * 60 * 60 * 1000;
-        firebase.database().ref((window.GAMES_ROOT || 'games') + '/rooms')
-          .orderByChild('createdAt').endAt(Date.now() - maxAge).limitToFirst(20)
-          .once('value', function (snap) {
-            snap.forEach(function (child) {
-              var v = child.val() || {};
-              // partie encore EN COURS (soirée marathon) → épargnée jusqu'à 48 h
-              if (v.status === 'playing' && (v.createdAt || 0) > Date.now() - 48 * 60 * 60 * 1000) return;
-              try { child.ref.remove(); } catch (e) {}
-            });
-          });
-      } catch (e) {}
-    });
+    // Pas de balayage des vieux salons depuis le client : lister games/rooms
+    // exigerait une lecture au niveau parent, qui permettrait à toute session
+    // anonyme d'énumérer (et de supprimer) les salons des autres. Les règles
+    // ne donnent accès qu'à un salon précis, via son code. Les salons vides
+    // sont supprimés au départ du dernier joueur (lobby.js / presence.js) ;
+    // les coquilles abandonnées se nettoient dans la console Firebase.
   </script>
 
   <script>
