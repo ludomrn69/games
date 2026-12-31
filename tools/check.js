@@ -6,6 +6,10 @@
    3. Cohérence : chaque jeu listé dans index.html a son fichier <jeu>.html,
       est présent dans le cache du service worker (sw.js), et réciproquement.
    4. JSON valides (manifest, règles).
+   5. Chaque jeu du catalogue est rangé dans une catégorie de l'accueil
+      (sinon il tombe en « Autres » — bug Poker, corrigé en décembre 2026).
+   6. Règles Firebase : aucun accès au niveau games/rooms (pas d'énumération
+      des salons), écriture d'un salon liée à l'uid, chemins privés par uid.
 */
 'use strict';
 var fs = require('fs');
@@ -97,6 +101,60 @@ gameHtmls.forEach(function (f) {
   .forEach(function (f) {
     try { JSON.parse(read(f)); } catch (e) { err('JSON invalide : ' + f + ' — ' + e.message); }
   });
+
+// 5) chaque jeu du catalogue est rangé dans une catégorie (CATS) de l'accueil
+var catsMatch = /var CATS = \[([\s\S]*?)\n    \];/.exec(index);
+if (!catsMatch) {
+  err('index.html : bloc CATS introuvable (catégories de l\'accueil)');
+} else {
+  var catKeys = [];
+  var ckre = /keys:\s*\[([^\]]*)\]/g, ckm;
+  while ((ckm = ckre.exec(catsMatch[1]))) {
+    ckm[1].split(',').forEach(function (s) {
+      var m = /'([^']+)'/.exec(s);
+      if (m) catKeys.push(m[1]);
+    });
+  }
+  gameKeys.forEach(function (k) {
+    if (catKeys.indexOf(k) < 0) err('Jeu « ' + k + ' » absent des catégories CATS de l\'accueil (il tomberait en « Autres »)');
+  });
+  catKeys.forEach(function (k) {
+    if (gameKeys.indexOf(k) < 0) err('Catégorie CATS : clé « ' + k + ' » inconnue du catalogue GAMES');
+  });
+}
+
+// 6) règles Firebase : garde-fous structurels (pas un émulateur — on vérifie
+// que les invariants de sécurité restent écrits dans database.rules.json)
+try {
+  var rules = JSON.parse(read('database.rules.json')).rules.games;
+  var rooms = rules.rooms || {};
+  if (rooms['.read'] || rooms['.write']) {
+    err('database.rules.json : accès au niveau games/rooms interdit (énumération des salons) — l\'accès doit rester au niveau $code');
+  }
+  var room = rooms.$code || {};
+  if (!room['.read'] || room['.read'].indexOf('auth') < 0) {
+    err('database.rules.json : lecture d\'un salon ($code) sans authentification');
+  }
+  var write = room['.write'] || '';
+  ['auth.uid', "child('players')", "child('members')", "child('kicked')", "child('host')"].forEach(function (frag) {
+    if (write.indexOf(frag) < 0) err('database.rules.json : écriture d\'un salon sans la condition ' + frag);
+  });
+  var priv = (((rules.private || {}).$code || {}).$uid) || {};
+  if ((priv['.read'] || '').indexOf('auth.uid === $uid') < 0 || (priv['.write'] || '').indexOf('auth.uid === $uid') < 0) {
+    err('database.rules.json : chemins privés games/private non liés à auth.uid');
+  }
+  if (!rules.$other || rules.$other['.validate'] !== false) {
+    err('database.rules.json : $other doit rester fermé sous games');
+  }
+  // Le balayage client des salons exigerait l'accès parent interdit ci-dessus.
+  ['index.html', 'lobby.js'].forEach(function (f) {
+    if (/rooms'\)\s*\.orderByChild/.test(read(f))) {
+      err(f + ' : requête sur la liste des salons (orderByChild) — incompatible avec les règles par salon');
+    }
+  });
+} catch (e) {
+  err('database.rules.json : structure inattendue (' + e.message + ')');
+}
 
 if (errors.length) { console.error('❌ ' + errors.length + ' problème(s) :\n\n' + errors.join('\n\n')); process.exit(1); }
 console.log('✅ Vérifs OK : ' + (files.filter(function (f) { return f.endsWith('.js'); }).length + aiJs.length) + ' JS (dont ' + aiJs.length + ' modules ai/), ' + (gameHtmls.length + 1) + ' HTML, ' + gameKeys.length + ' jeux cohérents (index/sw/fichiers).');
